@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'">
+<title>Flexible Work Planner · Tidegrid</title>
+<style>
+:root{font:16px/1.55 system-ui,sans-serif;color:#eaf6ff;background:#071925;--mint:#88f1cd;--faded:#aec9dc;--line:#315269;--gold:#ffd38a;color-scheme:dark}
+*{box-sizing:border-box}main{max-width:980px;margin:0 auto;padding:26px 16px}header,.row,.legend{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+h1{font-size:clamp(28px,5vw,46px);letter-spacing:-.04em;line-height:1.15;margin:18px 0 10px}h2{font-size:19px;margin:0}
+header{color:var(--mint);font:700 13px monospace;letter-spacing:1.8px;padding-bottom:16px;border-bottom:1px solid var(--line)}
+p{color:var(--faded);margin:6px 0 12px}
+section{margin:16px 0;background:#102d42;padding:20px;border-radius:14px;border:1px solid var(--line)}
+form,.numbers{display:grid;gap:12px;grid-template-columns:repeat(3,minmax(0,1fr))}
+label{font-size:14px;color:#d9f0ff}button,input,textarea,select{font:inherit;font-size:16px;border-radius:8px;padding:10px 12px;color:white;background:#081f30;border:1px solid var(--line);min-height:44px}
+input,textarea,select{display:block;width:100%;margin:6px 0}
+textarea{resize:vertical;min-height:78px;font:14px/1.6 monospace}
+button{cursor:pointer;font-weight:600}button:focus-visible,input:focus,textarea:focus,select:focus{outline:2px solid var(--mint)}
+button:hover{border-color:var(--mint)}button[type=submit]{background:var(--mint);color:#092632}
+.wide{grid-column:1/-1}small,footer{font-size:13px;color:var(--faded)}a{color:var(--mint)}
+#alert{color:#ffb28e;margin:0}#alert:empty{display:none}
+.numbers{margin:18px 0}.numbers div{padding:12px;border-radius:8px;background:#081f30}
+.numbers b{display:block;color:var(--mint);font-size:clamp(18px,3vw,27px);overflow-wrap:anywhere}.numbers div:first-child b{color:white}.numbers div:last-child b{color:var(--gold)}
+#chart{display:grid;grid-template-columns:repeat(auto-fit,minmax(56px,1fr));gap:6px}
+.col{display:grid;gap:3px;text-align:center;color:var(--faded);font:12px/1.5 monospace;overflow-wrap:anywhere}.col span{height:77px;display:flex;align-items:end}
+.col i{width:100%;background:#547993;border-radius:5px 5px 0 0}.on i{background:var(--mint)}.on{color:var(--mint)}
+.legend{justify-content:flex-start;font-size:13px;margin-top:12px}.legend b{color:var(--mint)}
+@media(max-width:630px){.numbers,form{grid-template-columns:repeat(2,minmax(0,1fr))}.numbers div:last-child,form label:nth-child(3){grid-column:1/-1}section{padding:14px}#chart{grid-template-columns:repeat(6,minmax(0,1fr))}.col{font-size:10px}.row{gap:8px}button{font-size:14px}header{gap:4px;font-size:11px}main{padding:14px 10px}}
+</style></head>
+<body><main>
+<header><span>TIDEGRID / ENERGY</span><span>OFFLINE PLANNER</span></header>
+<h1>When should the job run?</h1>
+<p>Choose the lowest-cost hours for a fixed-power task. Use a continuous block for uninterrupted work or split hours for a task that can restart without added cost.</p>
+<section>
+<form id="job">
+<label>Power · kW<input id="power" type="number" step="any" min="0.000001" max="10000" required></label>
+<label>Working hours<input id="duration" type="number" min="1" max="96" required></label>
+<label>Work pattern<select id="mode"><option value="continuous">Continuous</option><option value="split">Split hours</option></select></label>
+<label class="wide">First available hour · UTC<input type="datetime-local" id="when" step="3600" required></label>
+<label class="wide">Hourly prices · €/MWh<textarea id="prices" aria-describedby="tip" required></textarea><small id="tip">Enter up to 96 consecutive hours in order, separated by commas or line breaks. Use a decimal point. For €/kWh, multiply each rate by 1,000.</small></label>
+<div class="row wide"><button type="submit">Compare hours</button><button id="example" type="button">Reset sample</button></div>
+</form></section>
+<div role="alert" id="alert"></div>
+<section id="results" aria-live="polite">
+<div class="row"><h2>Recommended hours</h2><small id="energy"></small></div>
+<div class="numbers"><div><small>Earliest start</small><b id="first"></b></div><div><small>Selected plan</small><b id="best"></b></div><div><small>Modeled difference</small><b id="diff"></b></div></div>
+<div id="chart"></div>
+<div class="legend"><b>● Selected</b><span>Other hours in blue · Prices in €/MWh</span></div>
+<p id="hours"></p>
+<button type="button" id="save">Export plan JSON</button>
+</section>
+<footer>Historical sample from 20 December 2026, 17:50 UTC. Hourly averages by Tidegrid using <a href="https://api.energy-charts.info/price?bzn=DE-LU&amp;start=2026-12-19&amp;end=2026-12-21" rel="noreferrer">Bundesnetzagentur / SMARD.de via Fraunhofer ISE Energy-Charts</a>, <a href="https://creativecommons.org/licenses/by/4.0/" rel="noreferrer">CC BY 4.0</a>. The plan applies your numbers to a simple energy model. It omits taxes, network charges, startup costs and physical constraints. It never controls equipment, verifies your rates or generates a payment. All inputs stay on this device. MIT licensed software © 2026 Tactical-Trav.</footer></main>
+<script>
+const step=3600000,defaults={"slots":2,"mode":"continuous"}
+
+
+const check=x=>{if(!x)throw Error('Invalid settings, values or UTC slots. See README.md.')}
+const iso=t=>new Date(t).toISOString()
+function time(s){
+  const t=Date.parse(s)
+  check(Number.isFinite(t)&&iso(t)===s&&t%step===0)
+  return t
+}
+function run(input){
+  const {rows}=input
+  check(Array.isArray(rows)&&rows.length>0&&rows.length<=2000)
+  for(const row of rows){
+    check(Array.isArray(row)&&row.length===2&&Number.isFinite(row[1]))
+    time(row[0])
+  }
+  const slots=input.slots??defaults.slots
+  check(Number.isInteger(slots)&&slots>=1&&slots<=Math.min(rows.length,96))
+  const start=time(rows[0][0])
+  const values=rows.map(([s,v],i)=>{
+    check(time(s)===start+step*i&&Math.abs(v)<=1e6)
+    return Math.round(v*1e6)
+  })
+  const windows=Array.from({length:rows.length-slots+1},(_,i)=>{
+    const group=values.slice(i,i+slots)
+    return {i,sum:group.reduce((a,b)=>a+b,0),peak:Math.max(...group)}
+  })
+  const mode=input.mode??defaults.mode,kW=input.kW??1
+  check(['split','continuous'].includes(mode)&&Number.isFinite(kW)&&kW>0&&kW<=10000)
+  const first=windows[0].sum
+  const best=windows.reduce((a,b)=>a.sum<=b.sum?a:b)
+  const idx=mode==='split'
+    ? values.map((_,i)=>i).sort((a,b)=>values[a]-values[b]||a-b).slice(0,slots).sort((a,b)=>a-b)
+    : Array.from({length:slots},(_,i)=>best.i+i)
+  const cost=idx.reduce((s,i)=>s+values[i],0)
+  return {hoursUTC:idx.map(i=>rows[i][0]),kWh:slots*kW,mode,
+    modeledEUR:cost*kW/1e9,firstWindowEUR:first*kW/1e9,differenceEUR:(first-cost)*kW/1e9}
+}
+
+const sample={"rows":[["2026-12-20T19:00:00.000Z",209.06],["2026-12-20T20:00:00.000Z",197.8175],["2026-12-20T21:00:00.000Z",185.56],["2026-12-20T22:00:00.000Z",171.37],["2026-12-20T23:00:00.000Z",166.7675],["2026-12-21T00:00:00.000Z",164.3025],["2026-12-21T01:00:00.000Z",161.9225],["2026-12-21T02:00:00.000Z",161.235],["2026-12-21T03:00:00.000Z",160.775],["2026-12-21T04:00:00.000Z",168.1975],["2026-12-21T05:00:00.000Z",188.835],["2026-12-21T06:00:00.000Z",208.185]],"slots":2,"mode":"continuous","kW":1}
+const el=id=>document.getElementById(id), eur=n=>'€'+n.toFixed(5)
+let result
+function clear(){result=null;el('results').hidden=true;el('alert').textContent=''}
+function compare(){
+ clear()
+ try{
+  const prices=el('prices').value.trim().split(/,|\r?\n/)
+  if(prices.length>96||prices.some(s=>!/^[-+]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(s.trim())))throw Error('Check the price list for gaps, extra commas or nonnumeric values. Use up to 96 hourly rates.')
+  const when=Date.parse(el('when').value+'Z')
+  const rows=prices.map((s,i)=>[iso(when+i*step),Number(s)])
+  const slots=+el('duration').value,kW=+el('power').value,mode=el('mode').value
+  if(slots>rows.length)throw Error('There are fewer hourly rates than working hours.')
+  const input={rows,slots,kW,mode},y=run(input)
+  el('first').textContent=eur(y.firstWindowEUR)
+  el('best').textContent=eur(y.modeledEUR)
+  el('diff').textContent=eur(y.differenceEUR)
+  el('energy').textContent=Number(y.kWh.toFixed(5))+' kWh · '+y.mode
+  el('hours').textContent='Start of each selected hour in UTC · '+y.hoursUTC.map(t=>t.slice(0,10)+' '+t.slice(11,16)).join(' / ')
+  const min=Math.min(0,...prices.map(Number)),max=Math.max(...prices.map(Number),0)
+  el('chart').innerHTML=rows.map(([s,p])=>{
+   const selected=y.hoursUTC.includes(s),h=8+92*(p-min)/(max-min||1)
+   return '<div class="col '+(selected?'on':'')+'">'+p.toFixed(2)+'<span><i style="height:'+h+'%"></i></span>'+s.slice(11,13)+(selected?' ●':'')+'</div>'
+  }).join('')
+  result={input,result:y,units:'EUR per MWh, UTC',type:'Model only'}
+  el('results').hidden=false
+ }catch(e){el('alert').textContent=e.message}
+}
+function reset(){
+ el('power').value=sample.kW;el('mode').value=sample.mode;el('duration').value=sample.slots
+ el('when').value=sample.rows[0][0].slice(0,16)
+ el('prices').value=sample.rows.map(row=>row[1]).join(', ');compare()
+}
+el('job').oninput=clear
+el('job').onsubmit=e=>{e.preventDefault();compare()}
+el('example').onclick=reset
+el('save').onclick=()=>{if(!result)return;const a=document.createElement('a')
+ a.href=URL.createObjectURL(new Blob([JSON.stringify(result,null,2)],{type:'application/json'}))
+ a.download='work-plan.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+reset()
+</script><template id="license">MIT License
+
+Copyright (c) 2026 Tactical-Trav
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+</template></body></html>
